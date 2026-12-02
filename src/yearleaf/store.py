@@ -3,8 +3,11 @@ from pathlib import Path
 import sqlite3
 
 
-SCHEMA = SCHEMA_VERSION = 1
+SCHEMA = SCHEMA_VERSION = 2
 SCHEMA_PATH = Path(__file__).with_name('schema.sql')
+
+
+CONTINUATION_COLUMNS = ('delivered',)
 
 
 def initialize(connection):
@@ -14,6 +17,12 @@ def initialize(connection):
         raise RuntimeError(f'Unsupported catalog schema {existing}; expected {SCHEMA_VERSION}')
     if existing < SCHEMA_VERSION:
         connection.executescript(SCHEMA_PATH.read_text(encoding='utf-8'))
+        if existing:
+            present = {row['name'] for row in connection.execute('PRAGMA table_info(served_requests)')}
+            for column in CONTINUATION_COLUMNS:
+                if column not in present:
+                    connection.execute(f'ALTER TABLE served_requests ADD COLUMN {column} TEXT')
+        connection.execute(f'PRAGMA user_version={SCHEMA_VERSION}')
 
 
 

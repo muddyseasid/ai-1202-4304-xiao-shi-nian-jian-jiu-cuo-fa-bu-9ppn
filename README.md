@@ -11,7 +11,7 @@ PYTHONPATH=src python3 -m yearleaf demo
 python3 -m unittest
 ```
 
-`demo` 使用临时台账，输出 `normal`、`degraded`、`updated` 与 `restored` 四个阶段。`initial_import.quarantine` 给出异常行号。`versions` 对应本次使用的词典、索引和业务裁决版号。`business_result` 是校史馆编校员需要读取的结果。
+`demo` 使用临时台账，输出 `normal`、`degraded`、`updated` 与 `restored` 四个阶段。`initial_import.quarantine` 给出异常行号。`versions` 对应本次使用的词典、索引和业务裁决版号。`business_result` 是校史馆编校员需要读取的结果。编校员以同一 `follows` 续查同一卷次时，响应 `continuation` 给出本页归档页码与是否翻完，且不重复已交付的同源条目。
 
 ## 常用命令
 

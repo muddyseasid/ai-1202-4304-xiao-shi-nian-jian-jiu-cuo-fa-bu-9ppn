@@ -28,5 +28,9 @@
 | TRAP-50 | 两条召回路径分数级差过大 | 采用秩融合，缩放后排序一致 | `src/yearleaf/page_concordance/postings.py` | `tests/test_recall.py::TestRecall::test_rank_fusion_is_invariant_under_channel_scaling` |
 | TRAP-53 | 同批次其余请求有不同长度 | 按请求独立构造和裁决候选 | `src/yearleaf/archive_locator/service.py` | `tests/test_receipt.py::TestReceipt::test_mixed_batch_matches_single_request` |
 | TRAP-54 | 词典更新时旧检索条目被复用 | 联动更新各阶段版本与输入指纹 | `src/yearleaf/gazette_releases/service.py` | `tests/test_receipt.py::TestReceipt::test_revision_invalidates_every_stage_and_returns_from_new_process` |
+| TRAP-58 | 续查沿用首问快照，交出已被顶替的旧页 | 每次续查读取当前版号重新检索与裁决 | `src/yearleaf/archive_locator/present.py`、`src/yearleaf/desk.py` | `tests/test_continuation.py::TestContinuation::test_continuation_reflects_a_new_release_not_the_first_snapshot` |
+| TRAP-59 | 实时重排后同源条目再次出现旧页或同键 | 按来源与已交付页码去重，只保留更新的终版 | `src/yearleaf/archive_locator/present.py` | `tests/test_continuation.py::TestContinuation::test_pages_do_not_repeat_records_or_pages` |
+| TRAP-60 | 续查因排位游标漏掉新终版或重复发页 | 以已交付身份而非位置游标续查 | `src/yearleaf/archive_locator/present.py` | `tests/test_continuation.py::TestContinuation::test_page_added_mid_continuation_is_not_skipped_by_a_cursor` |
+| TRAP-61 | 停用或撤回的错页仍在续查中出现 | 每页按当前事件与撤回重新过滤 | `src/yearleaf/archive_locator/present.py` | `tests/test_continuation.py::TestContinuation::test_withdrawn_or_blocked_pages_leave_recall_and_ranking` |
 
 变动的完整示例在 `sample_data/proof-sheets.json`。依次执行登记、发布、正常查询、线上事件、退化查询、增量发布及回滚，由 `demo` 在独立台账重放。

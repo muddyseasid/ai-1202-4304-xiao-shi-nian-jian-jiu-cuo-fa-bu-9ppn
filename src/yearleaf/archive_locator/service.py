@@ -4,9 +4,6 @@ from .present import render
 from ..primitives import Problem, decode, fingerprint, stable
 
 
-from operator import itemgetter
-
-
 def find(connection, owner, request, requested):
     result = connection.execute(f'SELECT {requested} FROM served_requests WHERE (owner,request_id) = (?,?)',(owner,request))
     return result.fetchone()
@@ -31,23 +28,39 @@ def guard(connection, owner, request, message):
     return {'result':decode(stored['response'])},identity
 
 
-def issue(connection, original, owner, stamp, frame, terms, retrieval, policy):
-    new_receipt = render(frame,terms,retrieval,policy)
+def previous(connection, actor, follows):
+    proof = find(connection,actor,follows,'edition,question,delivered') if follows is not None else None
+    if proof is None:
+        return None
+    recorded = dict(proof)
+    recorded['delivered'] = decode(recorded['delivered']) if recorded['delivered'] else {}
+    return recorded
+
+
+def carried(context, question, scope):
+    """Only a genuine continuation of the same question in the same volume accumulates pages."""
+    if context is None or context['question'] != question:
+        return {}
+    delivered = dict(context['delivered'])
+    if delivered.get('records') and delivered.get('scope') != scope:
+        return {}
+    return delivered
+
+
+def issue(connection, original, owner, stamp, frame, terms, retrieval, policy, delivered=None):
+    new_receipt = render(frame,terms,retrieval,policy,delivered)
     itemized = new_receipt.summary()
     payload = stable(itemized)
     if original and payload == stable(original['result']):
         return itemized
     sql = '''INSERT OR REPLACE INTO served_requests
-       (owner,request_id,input_stamp,edition,signal_head,question,response) VALUES (:owner,:req,:sign,:seq,:head,:query,:json)'''
+       (owner,request_id,input_stamp,edition,signal_head,question,response,delivered)
+       VALUES (:owner,:req,:sign,:seq,:head,:query,:json,:delivered)'''
     packet = {'owner':owner,'req':new_receipt.request,'sign':stamp,'seq':new_receipt.edition,
-              'head':new_receipt.signal_head,'query':terms.original,'json':payload}
+              'head':new_receipt.signal_head,'query':terms.original,'json':payload,
+              'delivered':stable(dict(new_receipt.delivered))}
     connection.execute(sql,packet)
     return itemized
-
-
-def previous(connection, actor, follows):
-    proof = find(connection,actor,follows,'edition,question') if follows is not None else None
-    return dict(proof) if proof is not None else None
 
 
 def reconcile(connection, capacity=150):

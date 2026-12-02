@@ -1,52 +1,89 @@
 from collections import Counter
-
-
-def compile_result(frame, query, retrieved, decided):
-    labels = Counter()
-    response = []
-    exposures = 0
-    for decision in (*decided.allowed,*decided.withheld):
-        exposures += 1
-        if not decision.eligible:
-            labels[decision.reason] += 1
-        elif len(response) < frame.size:
-            details, evidence = decision.hit.row, decision.hit
-            row = {attr:details[attr] for attr in ('key','label','revision','group')}
-            row.update(until=details['closes'],rank=len(response)+1)
-            row.update(reason=decision.reason,score=round(decision.value,6),details={**decision.details})
-            row['sources'] = list(evidence.routes)
-            row['matched'] = list(evidence.overlap)
-            response.append(row)
-    if exposures != len(retrieved.hits):
-        raise RuntimeError('one or more candidates lack a response record')
-    matched = {term for outcome in response for term in outcome['matched']}
-    window = set(query.positive)
-    matched_count = len(matched.intersection(window))
-    metrics = dict(considered=exposures,indexed=retrieved.pool_size,rendered=len(response),
-                   eligible=exposures-sum(labels.values()),withheld=sum(labels.values()),
-                   query_coverage=(matched_count/len(window)) if window else 0.0)
-    return response,labels,metrics
-
-
-from collections import Counter
 from dataclasses import asdict
 
 from .contracts import Receipt
 from ..primitives import Problem
 
 
-def render(frame, terms, retrieval, policy):
+def origin_of(decision):
+    """The oldest print a correction descends from; all records on one chain share it."""
+    chain = decision.details.get('chain') or ()
+    return chain[-1][0] if chain else decision.hit.row['key']
+
+
+def already_delivered(decision, records):
+    """A continuation never repeats a delivered key. For an origin already delivered it also
+    suppresses the old page or any print no newer than what was already handed out, while a
+    genuinely newer final page for that origin stays deliverable."""
+    reference = decision.hit.row['key']
+    origin = origin_of(decision)
+    printed = decision.hit.row['fields']['printed_at']
+    for entry in records:
+        if entry['key'] == reference:
+            return True
+        if entry.get('origin') != origin:
+            continue
+        prior = entry.get('printed_at')
+        if prior is None or printed <= prior:
+            return True
+    return False
+
+
+def compile_result(frame, query, retrieved, decided, delivered=None):
+    delivered = delivered or {}
+    records = [dict(entry) for entry in delivered.get('records', ())]
+    labels = Counter()
+    response = []
+    exposures = 0
+    eligible = []
+    for decision in (*decided.allowed,*decided.withheld):
+        exposures += 1
+        if not decision.eligible:
+            labels[decision.reason] += 1
+        else:
+            eligible.append(decision)
+    if exposures != len(retrieved.hits):
+        raise RuntimeError('one or more candidates lack a response record')
+    fresh = [decision for decision in eligible if not already_delivered(decision, records)]
+    for decision in fresh[:frame.size]:
+        details, evidence = decision.hit.row, decision.hit
+        row = {attr:details[attr] for attr in ('key','label','revision','group')}
+        row.update(until=details['closes'],rank=len(response)+1)
+        row.update(reason=decision.reason,score=round(decision.value,6),details={**decision.details})
+        row['sources'] = list(evidence.routes)
+        row['matched'] = list(evidence.overlap)
+        response.append(row)
+        records.append({'key':row['key'], 'origin':origin_of(decision),
+                        'printed_at':decision.hit.row['fields']['printed_at'],
+                        'revision':row['revision'], 'page':row['details'].get('page')})
+    matched = {term for outcome in response for term in outcome['matched']}
+    window = set(query.positive)
+    matched_count = len(matched.intersection(window))
+    metrics = dict(considered=exposures,indexed=retrieved.pool_size,rendered=len(response),
+                   eligible=len(eligible),withheld=sum(labels.values()),
+                   remaining=max(0,len(fresh)-len(response)),
+                   query_coverage=(matched_count/len(window)) if window else 0.0)
+    return response,labels,metrics,{'records':records}
+
+
+def render(frame, terms, retrieval, policy, delivered=None):
     if terms.edition != policy.edition or retrieval.edition != terms.edition:
         raise Problem('RECEIPT_VERSION_MISMATCH', status=409)
-    entries, reasons, metrics = compile_result(frame, terms, retrieval, policy)
+    entries, reasons, metrics, carried = compile_result(frame, terms, retrieval, policy, delivered)
+    pages = [entry['details']['page'] for entry in entries if entry['details'].get('page') is not None]
+    scope = [terms.facts.get('volume'), terms.facts.get('part')]
+    carried['scope'] = scope
+    continuation = {'continued': bool((delivered or {}).get('records')), 'exhausted': metrics['remaining'] == 0,
+                    'scope': scope, 'pages': pages}
     receipt = {'status':'matched' if entries else 'insufficient_evidence', 'operation':'find-correction',
                'rows':entries, 'metrics':metrics, 'filters':dict(sorted(reasons.items())),
                'query':{'effective':terms.changed,'follows_context':terms.carried,
                         'changes':[asdict(span) for span in terms.rewrites]},
                'business_checks':policy.review,'retrieval_paths':retrieval.route_counts, 'versions':{'terms':terms.edition,'index':retrieval.edition,
                    'policy':policy.edition,'receipt':policy.edition},
-               'business_result':operational_view(entries,reasons,terms), 'yearbook_pointer': yearbook_pointer(entries,metrics)}
-    return Receipt(policy.edition, terms.stamp, policy.signal_head, frame.request, receipt)
+               'business_result':operational_view(entries,reasons,terms), 'yearbook_pointer': yearbook_pointer(entries,metrics),
+               'continuation':continuation}
+    return Receipt(policy.edition, terms.stamp, policy.signal_head, frame.request, receipt, carried)
 
 
 def operational_view(rows, suppressed, query):
@@ -66,4 +103,5 @@ def yearbook_pointer(rows, stat):
         bucket = delivered['group']
         row = {'record':delivered['key'], 'revision':delivered['revision'], 'reason':delivered['reason']}
         scoped.setdefault(bucket,[]).append(row)
-    return {'next_archived_page':next_archived_page,'issued_by_group':scoped,'omitted_candidates':stat['eligible']-stat['rendered']}
+    return {'next_archived_page':next_archived_page,'issued_by_group':scoped,
+            'omitted_candidates':stat['remaining']}

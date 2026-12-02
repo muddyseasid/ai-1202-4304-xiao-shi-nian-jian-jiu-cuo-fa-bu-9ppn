@@ -61,10 +61,12 @@ class Desk:
             cached, checksum = results.guard(connection,account,question.request,entry)
             context = results.previous(connection,account,question.follows)
             tokens = language.prepare(question,snapshot,context)
+            delivered = results.carried(context,tokens.original,
+                                        [tokens.facts.get('volume'),tokens.facts.get('part')])
             live = signals.snapshot(connection,snapshot,question.at)
             draw = finder.retrieve(tokens,snapshot,question,live)
             examined = review.decide(draw,live,question,tokens)
-            decision = results.issue(connection,cached,account,checksum,question,tokens,draw,examined)
+            decision = results.issue(connection,cached,account,checksum,question,tokens,draw,examined,delivered)
             answers.append(decision)
         return dict(decisions=answers,edition=snapshot.number)
 

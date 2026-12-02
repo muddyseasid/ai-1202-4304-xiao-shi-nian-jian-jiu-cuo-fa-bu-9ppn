@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
@@ -8,6 +8,7 @@ class Receipt:
     signal_head: int
     request: str
     response: dict
+    delivered: dict = field(default_factory=dict)
 
     def summary(self):
         return {
